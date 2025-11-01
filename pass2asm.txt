@@ -1,0 +1,186 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    char mnemonic[20];
+    char hex[20];
+} op;
+
+op optab[20];
+int opcount = 0;
+
+typedef struct {
+    char label[20];
+    int address;
+} sym;
+
+sym symtab[20];
+int symcount = 0;
+
+char * getOpcode(char *mnemonic) {
+    for (int i=0; i<opcount; i++) {
+        if (strcmp(optab[i].mnemonic, mnemonic) == 0) {
+            return optab[i].hex;
+        }
+    }
+    return NULL;
+}
+
+int getSymbolAddr(char *label) {
+    for (int i=0; i<symcount; i++) {
+        if (strcmp(symtab[i].label, label) == 0) {
+            return symtab[i].address;
+        }
+    }
+    return -1;
+}
+
+int main() {
+    FILE *fint, *fsym, *fop, *fasm, *fobj;
+    fint = fopen("intermediate.txt", "r");
+    fsym = fopen("symtab.txt", "r");
+    fop = fopen("optab.txt", "r");
+    fasm = fopen("listing.txt", "w");
+    fobj = fopen("objectcode.txt", "w");
+    
+    if (!fint || !fsym || !fop || !fasm || !fobj) {
+        printf("Error opening files");
+        return 1;
+    }
+    
+    while (fscanf(fop, "%s %s", optab[opcount].mnemonic, optab[opcount].hex) != EOF) {
+        opcount ++;
+    }
+    
+    while (fscanf(fsym, "%s %X", symtab[symcount].label, &symtab[symcount].address) != EOF) {
+        symcount ++;
+    }
+    
+    char label[20], opcode[20], operand[20], prog_name[20];
+    int locctr, start_addr, prog_len = 0;
+    
+    char textrec[200] = "";
+    int text_start, text_len  = 0;
+    
+    char line[100];
+    int last_line_size = 0;
+    
+    fgets(line, sizeof(line), fint);
+    sscanf(line, "%s %s %s", label, opcode, operand);
+    
+    if (strcmp(opcode, "START") == 0) {
+        start_addr = (int)strtol(operand, NULL, 16);
+        strcpy(prog_name, label);
+        
+        fprintf(fasm, "\t\t%-10s\t%-10s\t%-10s\n", prog_name, opcode, operand);
+        fprintf(fobj, "H^%s^%06X^%06X\n", prog_name, start_addr, 0);
+        
+        fgets(line, sizeof(line), fint);
+        sscanf(line, "%X %s %s %s", &locctr, label, opcode, operand);
+    
+        text_start = locctr;
+    }
+    
+    while (strcmp(opcode, "END") != 0) {
+        char objcode[20] = "";
+        char* machine = getOpcode(opcode);
+        last_line_size = 0;
+        
+        if (machine) {
+            int addr = getSymbolAddr(operand);
+            if (addr == -1) addr = 0;
+            sprintf(objcode, "%s%04X", machine, addr);
+            last_line_size = 3;
+        }
+        
+        else if (strcmp(opcode, "WORD") == 0) {
+            sprintf(objcode, "%06X", atoi(operand));
+            last_line_size = 3;
+        }
+        
+        else if (strcmp(opcode, "BYTE") == 0) {
+            if (operand[0] == 'C') {
+                for (int i=2; i<strlen(operand) - 1; i++) {
+                    sprintf(objcode + strlen(objcode), "%02X", operand[i]);
+                }
+                last_line_size = strlen(operand) - 3;
+            }
+            else if (operand[0] == 'X') {
+                int j=0;
+                for (int i=2; i<strlen(operand) - 1; i++) {
+                    objcode[j] = operand[i];
+                    j++;
+                }
+                objcode[j] = '\0';
+                last_line_size = (strlen(operand) - 3)/2;
+            }
+        }
+        
+        else if (strcmp(opcode, "RESW") == 0) {
+            last_line_size = atoi(operand) * 3;
+        }
+        
+        else if (strcmp(opcode, "RESB") == 0) {
+            last_line_size = atoi(operand);
+        }
+        fprintf(fasm, "%04X\t%-10s\t%-10s\t%-10s\t%-10s\n", locctr, label, opcode, operand, objcode);
+        
+        
+        //Text Record Logic
+        
+        int isReserve = (!strcmp(opcode, "RESW") || !strcmp(opcode, "RESB"));
+        int objBytes = strlen(objcode)/2;
+        
+        if ((text_len+objBytes > 30) || (isReserve && text_len > 0)) {
+            fprintf(fobj, "T^%06X^%02X%s\n", text_start, text_len, textrec);
+            strcpy(textrec, "");
+            text_len = 0;
+        }
+        
+        if (!isReserve && objBytes > 0) {
+            if (text_len == 0) text_start = locctr;
+            strcat(textrec, "^");
+            strcat(textrec, objcode);
+            text_len += objBytes;
+        }
+        
+        if (fgets(line, sizeof(line), fint) == NULL) {
+            break;
+        }
+        
+        int items_matched = sscanf(line, "%X %s %s %s", &locctr, label, opcode, operand);
+        
+        if (items_matched < 4) {
+            sscanf(line, "%s %s %s", label, opcode, operand);
+        }       
+        
+    } 
+    
+    if (text_len > 0) {
+        fprintf(fobj, "T^%06X^%02X%s\n", text_start, text_len, textrec);
+    }
+    
+    int endAddr = getSymbolAddr(operand);
+    if (endAddr == -1) endAddr = start_addr;
+    
+    int end_line_address = locctr + last_line_size;
+    
+    fprintf(fasm, "%04X\t%-10s\t%-10s\t%-10s\n", end_line_address, label, opcode, operand );
+    fprintf(fobj, "E^%06x\n", endAddr);
+    
+    prog_len = end_line_address - start_addr;
+    
+    fseek(fobj, 0, SEEK_SET);
+    fprintf(fobj, "H^%s^%06X^%06X\n", prog_name, start_addr, prog_len);
+    
+    
+    fclose(fint);
+    fclose(fsym);
+    fclose(fop);
+    fclose(fasm);
+    fclose(fobj);
+    
+    printf("pass2 completed successfully");
+    return 0;
+}

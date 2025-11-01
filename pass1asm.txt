@@ -1,0 +1,100 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct {
+    char mnemonic[20];
+    int hex;
+} op;
+
+op optab[20];
+int opcount = 0;
+
+typedef struct {
+    char label[20];
+    int address;
+} sym;
+
+sym symtab[20];
+int symcount = 0;
+
+int isOpcode(char *mnemonic) {
+    for (int i=0; i<opcount; i++) {
+        if (strcmp(optab[i].mnemonic, mnemonic) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void addsym(char *label, int addr) {
+    if (strcmp(label, "**") != 0) {
+        strcpy(symtab[symcount].label, label);
+        symtab[symcount].address = addr;
+        symcount++;
+    }
+}
+
+int main() {
+    FILE *fin = fopen("input.txt", "r");
+    FILE *fop = fopen("optab.txt", "r");
+    FILE *fint = fopen("intermediate.txt", "w");
+    FILE *fsym = fopen("symtab.txt", "w");
+    
+    if (!fin || !fop || !fint || !fsym) {
+        printf("Error loading a file!");
+        return 1;
+    }
+    
+    while ( fscanf(fop, "%s %x", optab[opcount].mnemonic, &optab[opcount].hex) != EOF )
+        opcount ++;
+    
+    fclose(fop);
+    
+    char label[20], opcode[20], operand[20];
+    
+    int locctr = 0, start = 0;
+    
+    fscanf(fin, "%s %s %s", label, opcode, operand);
+    if ( strcmp(opcode, "START") == 0 ) {
+        start = atoi(operand);
+        locctr = start;
+        fprintf(fint, "\t\t%-10s\t%-10s\t%-10s\n", label, opcode, operand);
+        fscanf(fin, "%s %s %s", label, opcode, operand);
+    }
+    
+    while (strcmp(opcode, "END") != 0) {
+        fprintf(fint, "%d\t%-10s\t%-10s\t%-10s\n", locctr, label, opcode, operand);
+        addsym(label, locctr);
+        
+        if (isOpcode(opcode)) {
+            locctr += 3;
+        }
+        else if (strcmp(opcode, "WORD") == 0) {
+            locctr += 3;
+        }
+        else if (strcmp(opcode, "RESW") == 0) {
+            locctr += (atoi(operand) * 3);
+        }
+        else if (strcmp(opcode, "BYTE") == 0) {
+            locctr += strlen(operand) - 3;
+        }
+        else if (strcmp(opcode, "RESB") == 0) {
+            locctr += atoi(operand);
+        }
+        fscanf(fin, "%s%s%s", label, opcode, operand);
+    }
+    fprintf(fint, "\t\t%-10s\t%-10s\t%-10s\n", label, opcode, operand);
+    
+    int program_length = locctr - start;
+    printf("Program length(bytes): %d", program_length);
+    
+    for (int i=0; i<symcount; i++) {
+        fprintf(fsym, "%-10s\t%d\n", symtab[i].label, symtab[i].address);
+    }
+    fclose(fin);
+    fclose(fint);
+    fclose(fsym);
+    
+    return 0;
+}
